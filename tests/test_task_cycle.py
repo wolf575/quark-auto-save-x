@@ -1,18 +1,44 @@
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 
+from apscheduler.triggers.cron import CronTrigger
 from app.task_cycle import (
     cache_is_valid,
     evaluate_task_cycle,
     get_due_tasks,
+    is_within_cron_grace,
     read_task_cycle_cache,
     refresh_task_cycle_cache,
 )
 
 
 class TaskCycleTests(unittest.TestCase):
+    def test_cron_grace_window_detects_catchup(self):
+        timezone = CronTrigger.from_crontab("*/20 19-20 * * *").timezone
+        self.assertFalse(
+            is_within_cron_grace(
+                "*/20 19-20 * * *",
+                now=datetime(2026, 12, 27, 18, 5, tzinfo=timezone),
+                grace_seconds=300,
+            )
+        )
+        self.assertTrue(
+            is_within_cron_grace(
+                "*/20 19-20 * * *",
+                now=datetime(2026, 12, 27, 19, 3, tzinfo=timezone),
+                grace_seconds=300,
+            )
+        )
+        self.assertFalse(
+            is_within_cron_grace(
+                "*/20 19-20 * * *",
+                now=datetime(2026, 12, 27, 19, 10, tzinfo=timezone),
+                grace_seconds=300,
+            )
+        )
+
     def test_manual_cycle_uses_weekday_and_end_date(self):
         monday = date(2026, 10, 19)
         task = {"taskname": "weekly", "runweek": [1, 3], "enddate": "2026-10-20"}

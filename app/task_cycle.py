@@ -11,8 +11,10 @@ import json
 import logging
 import os
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from apscheduler.triggers.cron import CronTrigger
 
 
 CACHE_VERSION = 1
@@ -36,6 +38,30 @@ def _normalise_weekdays(value: Any) -> List[int]:
         if 1 <= day <= 7 and day not in result:
             result.append(day)
     return result
+
+
+def is_within_cron_grace(
+    crontab: str,
+    *,
+    now: Optional[datetime] = None,
+    grace_seconds: int = 300,
+) -> bool:
+    """Return whether now is within the grace window of a real cron fire."""
+    if not crontab or not str(crontab).strip():
+        return False
+    trigger = CronTrigger.from_crontab(str(crontab).strip())
+    timezone = trigger.timezone
+    current = now or datetime.now(timezone)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone)
+    else:
+        current = current.astimezone(timezone)
+    grace = max(0, int(grace_seconds))
+    fire_time = trigger.get_next_fire_time(
+        None,
+        current - timedelta(seconds=grace),
+    )
+    return fire_time is not None and fire_time <= current
 
 
 def _cycle_signature(config_data: Dict[str, Any]) -> str:

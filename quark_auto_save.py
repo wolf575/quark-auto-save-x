@@ -7569,6 +7569,19 @@ def do_save_parallel(account, tasklist):
     return final_results
 
 
+def _ensure_success_notifications(results, is_catchup=False):
+    successful = [result for result in results or [] if result and result.get("success")]
+    if not successful:
+        return
+    if is_catchup:
+        add_notify("⏰ 本次为错过定时后的补跑")
+    for result in successful:
+        if result.get("notify_lines"):
+            continue
+        name = result.get("group_name") or result.get("task_name") or "任务"
+        add_notify(f"✅《{name}》自动转存已完成")
+
+
 def main():
     global CONFIG_DATA
     _setup_script_logging()
@@ -7649,13 +7662,14 @@ def main():
             do_sign(account)
     print()
     # 转存
+    save_results = []
     if accounts[0].is_active and cookie_form_file:
         print(f"===============转存任务===============")
         # 任务列表
         if due_tasklist_from_env is not None:
             if due_tasklist_from_env:
                 print(f"今日需要执行的任务数: {len(due_tasklist_from_env)}")
-                do_save_parallel(accounts[0], due_tasklist_from_env)
+                save_results = do_save_parallel(accounts[0], due_tasklist_from_env)
             else:
                 print("今日没有需要执行的任务，跳过转存")
         elif tasklist_from_env:
@@ -7664,8 +7678,12 @@ def main():
             do_save(accounts[0], tasklist_from_env, ignore_execution_rules=ignore_execution_rules)
         else:
             # 定时任务或命令行全量运行，始终遵循执行周期/进度规则
-            do_save_parallel(accounts[0], CONFIG_DATA.get("tasklist", []))
+            save_results = do_save_parallel(accounts[0], CONFIG_DATA.get("tasklist", []))
         print()
+    _ensure_success_notifications(
+        save_results,
+        is_catchup=os.environ.get("CRONTAB_CATCHUP") == "1",
+    )
     # 通知
     if NOTIFYS:
         # 为推送通知做一次轻量清洗，避免文件树中出现多余空行

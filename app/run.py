@@ -77,6 +77,7 @@ try:
     from task_cycle import (
         cache_is_valid,
         get_due_tasks,
+        is_within_cron_grace,
         read_task_cycle_cache,
         refresh_task_cycle_cache,
     )
@@ -84,6 +85,7 @@ except ImportError:
     from app.task_cycle import (
         cache_is_valid,
         get_due_tasks,
+        is_within_cron_grace,
         read_task_cycle_cache,
         refresh_task_cycle_cache,
     )
@@ -1290,6 +1292,7 @@ def _schedule_show_retry_in(tmdb_id: int, minutes_delay: int = 10):
 
 # 是否为 Flask 主服务进程（仅该进程输出某些提示）
 IS_FLASK_SERVER_PROCESS = False
+CRONTAB_CATCHUP_WINDOW_SECONDS = 300
 
 scheduler = BackgroundScheduler(
     job_defaults={
@@ -4696,6 +4699,19 @@ def _kill_process_group(process):
 def run_python(args):
     global _crontab_task_process
 
+    crontab = config_data.get("crontab")
+    is_catchup = False
+    if crontab:
+        try:
+            is_catchup = not is_within_cron_grace(
+                crontab,
+                grace_seconds=CRONTAB_CATCHUP_WINDOW_SECONDS,
+            )
+        except Exception as exc:
+            logging.warning(">>> 定时规则补跑检测失败，按正常调度继续: %s", exc)
+    if is_catchup:
+        logging.warning(">>> 检测到错过定时后的补跑，仍执行并保留通知")
+
     logging.info(">>> 开始执行定时运行全部任务")
 
     # 正常情况下 APScheduler 的 max_instances=1 会保护并发；这里作为兜底清理。
@@ -4751,6 +4767,7 @@ def run_python(args):
 
         process_env = os.environ.copy()
         process_env["PYTHONIOENCODING"] = "utf-8"
+        process_env["CRONTAB_CATCHUP"] = "1" if is_catchup else "0"
         if due_tasks is not None:
             process_env["DUE_TASKLIST_PRESENT"] = "1"
             process_env["DUE_TASKLIST"] = json.dumps(due_tasks, ensure_ascii=False)

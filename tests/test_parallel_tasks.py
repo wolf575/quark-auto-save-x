@@ -94,6 +94,20 @@ class ParallelTaskTests(unittest.TestCase):
         self.assertEqual(["thread-local line"], local_buffer)
         self.assertEqual([], qas.NOTIFYS)
 
+    def test_success_notification_fallback_for_empty_group_lines(self):
+        qas.NOTIFYS.clear()
+        try:
+            with patch("builtins.print"):
+                qas._ensure_success_notifications([
+                    {"success": True, "group_name": "A", "notify_lines": []},
+                    {"success": True, "group_name": "B", "notify_lines": ["existing"]},
+                ], is_catchup=True)
+            self.assertIn("✅《A》自动转存已完成", qas.NOTIFYS)
+            self.assertIn("⏰ 本次为错过定时后的补跑", qas.NOTIFYS)
+            self.assertNotIn("✅《B》自动转存已完成", qas.NOTIFYS)
+        finally:
+            qas.NOTIFYS.clear()
+
 
 if __name__ == "__main__":
     unittest.main()
