@@ -89,6 +89,10 @@ except ImportError:
         read_task_cycle_cache,
         refresh_task_cycle_cache,
     )
+try:
+    from manual_run import ManualRunStream
+except ImportError:
+    from app.manual_run import ManualRunStream
 
 
 def get_cloud_unarchive_timeout_seconds():
@@ -2843,26 +2847,38 @@ def run_script_now():
         return jsonify({"success": False, "message": "未登录"})
     tasklist = request.json.get("tasklist", [])
     command = [PYTHON_PATH, "-u", SCRIPT_PATH, CONFIG_PATH]
-    logging.info(
-        f">>> 开始执行手动运行任务 [{tasklist[0].get('taskname') if len(tasklist)>0 else 'ALL'}]"
-    )
+    try:
+        task_name = tasklist[0].get("taskname") if len(tasklist) > 0 else "ALL"
+    except Exception:
+        task_name = "ALL"
+    logging.info(f">>> 开始执行手动运行任务 [{task_name}]")
 
-    def generate_output():
-        # 全局变量：跟踪上一次输出是否是空行
-        last_was_empty = False
-        
-        # 设置环境变量
-        process_env = os.environ.copy()
-        process_env["PYTHONIOENCODING"] = "utf-8"
-        if tasklist:
-            process_env["TASKLIST"] = json.dumps(tasklist, ensure_ascii=False)
-            # 添加原始任务索引的环境变量
-            if len(tasklist) == 1:
-                # 单任务手动运行：前端传入 original_index，用于日志展示
-                if 'original_index' in request.json:
-                    process_env["ORIGINAL_TASK_INDEX"] = str(request.json['original_index'])
-                # 单任务手动运行应忽略执行周期和任务进度限制（包括自动模式下进度100%也要执行）
-                process_env["IGNORE_EXECUTION_RULES"] = "1"
+    process_env = os.environ.copy()
+    process_env["PYTHONIOENCODING"] = "utf-8"
+    if tasklist:
+        process_env["TASKLIST"] = json.dumps(tasklist, ensure_ascii=False)
+        if len(tasklist) == 1:
+            if "original_index" in request.json:
+                process_env["ORIGINAL_TASK_INDEX"] = str(request.json["original_index"])
+            process_env["IGNORE_EXECUTION_RULES"] = "1"
+
+    def finalize_manual_run(returncode):
+        if returncode == 0:
+            logging.info(f">>> 手动运行任务 [{task_name}] 执行成功")
+            try:
+                notify_calendar_changed("manual_task_completed")
+            except Exception:
+                pass
+        else:
+            logging.warning(
+                f">>> 手动运行任务 [{task_name}] 执行完成但返回非零退出码: {returncode}"
+            )
+
+    response_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+    }
+    try:
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
@@ -2873,48 +2889,32 @@ def run_script_now():
             bufsize=1,
             env=process_env,
         )
-        try:
-            for line in iter(process.stdout.readline, ""):
-                stripped_line = line.strip()
-                # 检查是否是空行
-                is_empty = not stripped_line
-                
-                # 如果是空行且上一次也是空行，跳过本次输出
-                if is_empty and last_was_empty:
-                    continue
-                
-                # 输出日志（空行也输出，但避免连续空行）
-                if is_empty:
-                    logging.info("")
-                    last_was_empty = True
-                else:
-                    _log_subprocess_line(stripped_line)
-                    last_was_empty = False
-                
-                yield f"data: {line}\n\n"
-            yield "data: [DONE]\n\n"
-        finally:
-            process.stdout.close()
-            process.wait()
-            # 结束通知：仅在正常退出时记录成功日志，非零退出码记录警告
-            try:
-                task_name = tasklist[0].get('taskname') if len(tasklist) > 0 else 'ALL'
-            except Exception:
-                task_name = 'ALL'
-            if process.returncode == 0:
-                logging.info(f">>> 手动运行任务 [{task_name}] 执行成功")
-                # 手动运行任务完成后，清除缓存以确保前端能获取到最新的已转存数
-                try:
-                    notify_calendar_changed('manual_task_completed')
-                except Exception:
-                    pass
-            else:
-                logging.warning(f">>> 手动运行任务 [{task_name}] 执行完成但返回非零退出码: {process.returncode}")
+    except Exception as exc:
+        logging.error(f">>> 启动手动运行任务 [{task_name}] 失败: {exc}")
 
-    return Response(
-        stream_with_context(generate_output()),
-        content_type="text/event-stream;charset=utf-8",
+        def start_failed():
+            yield f"data: >>> 启动手动运行任务 [{task_name}] 失败: {exc}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return Response(
+            stream_with_context(start_failed()),
+            content_type="text/event-stream;charset=utf-8",
+            headers=response_headers,
+        )
+
+    stream = ManualRunStream(
+        process,
+        task_name,
+        _log_subprocess_line,
+        finalize_manual_run,
     )
+    response = Response(
+        stream_with_context(stream.iter_sse()),
+        content_type="text/event-stream;charset=utf-8",
+        headers=response_headers,
+    )
+    response.call_on_close(stream.detach)
+    return response
 
 
 @app.route("/api/runtime_logs")

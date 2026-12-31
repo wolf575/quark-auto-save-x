@@ -11703,32 +11703,31 @@
                 }
                 break;
               }
-              partialData += decoder.decode(value);
-              const lines = partialData.split('\n').filter(line => line.trim() !== '');
+              partialData += decoder.decode(value, { stream: true });
+              const lines = partialData.split(/\r?\n/);
+              partialData = lines.pop() || '';
               for (const line of lines) {
-                if (line.startsWith('data:')) {
-                  const eventData = line.substring(5).trim();
-                  if (eventData === '[DONE]') {
-                    this.modalLoading = false;
-                    this.fetchData();
-                    // 更新已转存数相关数据（后端已清除缓存，确保获取最新数据）
-                    try {
-                      await this.loadTaskLatestInfo();
-                      await this.loadTasklistMetadata();
-                    } catch (e) {
-                      console.warn('更新已转存数数据失败:', e);
-                    }
-                    return;
+                if (!line.startsWith('data:')) continue;
+                const eventData = line.substring(5).trim();
+                if (eventData === '[DONE]') {
+                  this.modalLoading = false;
+                  this.fetchData();
+                  // 更新已转存数相关数据（后端已清除缓存，确保获取最新数据）
+                  try {
+                    await this.loadTaskLatestInfo();
+                    await this.loadTasklistMetadata();
+                  } catch (e) {
+                    console.warn('更新已转存数数据失败:', e);
                   }
-                  this.run_log += eventData + '\n';
-                  // 在更新 run_log 后将滚动条滚动到底部
-                  this.$nextTick(() => {
-                    const modalBody = document.querySelector('.modal-body');
-                    modalBody.scrollTop = modalBody.scrollHeight;
-                  });
+                  return;
                 }
+                this.run_log += eventData + '\n';
+                // 在更新 run_log 后将滚动条滚动到底部
+                this.$nextTick(() => {
+                  const modalBody = document.querySelector('.modal-body');
+                  modalBody.scrollTop = modalBody.scrollHeight;
+                });
               }
-              partialData = '';
             }
           } catch (error) {
             this.modalLoading = false;
@@ -18362,34 +18361,33 @@
                 if (callback) callback();
                 break;
               }
-              partialData += decoder.decode(value);
-              const lines = partialData.split('\n').filter(line => line.trim() !== '');
+              partialData += decoder.decode(value, { stream: true });
+              const lines = partialData.split(/\r?\n/);
+              partialData = lines.pop() || '';
               for (const line of lines) {
-                if (line.startsWith('data:')) {
-                  const eventData = line.substring(5).trim();
-                  if (eventData === '[DONE]') {
-                    this.modalLoading = false;
-                    this.fetchData();
-                    // 更新已转存数相关数据（后端已清除缓存，确保获取最新数据）
-                    try {
-                      await this.loadTaskLatestInfo();
-                      await this.loadTasklistMetadata();
-                    } catch (e) {
-                      console.warn('更新已转存数数据失败:', e);
-                    }
-                    // 调用完成回调
-                    if (callback) callback();
-                    return;
+                if (!line.startsWith('data:')) continue;
+                const eventData = line.substring(5).trim();
+                if (eventData === '[DONE]') {
+                  this.modalLoading = false;
+                  this.fetchData();
+                  // 更新已转存数相关数据（后端已清除缓存，确保获取最新数据）
+                  try {
+                    await this.loadTaskLatestInfo();
+                    await this.loadTasklistMetadata();
+                  } catch (e) {
+                    console.warn('更新已转存数数据失败:', e);
                   }
-                  this.run_log += eventData + '\n';
-                  // 在更新 run_log 后将滚动条滚动到底部
-                  this.$nextTick(() => {
-                    const modalBody = document.querySelector('.modal-body');
-                    modalBody.scrollTop = modalBody.scrollHeight;
-                  });
+                  // 调用完成回调
+                  if (callback) callback();
+                  return;
                 }
+                this.run_log += eventData + '\n';
+                // 在更新 run_log 后将滚动条滚动到底部
+                this.$nextTick(() => {
+                  const modalBody = document.querySelector('.modal-body');
+                  modalBody.scrollTop = modalBody.scrollHeight;
+                });
               }
-              partialData = '';
             }
           } catch (error) {
             this.modalLoading = false;
